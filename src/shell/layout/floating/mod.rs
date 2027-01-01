@@ -188,7 +188,7 @@ impl Animation {
 		rect.loc.y += dy;
 		rect.size.w -= 2 * dx;
 		rect.size.h -= 2 * dy;
-		rect
+		return rect;
             }
             Animation::Minimize {
                 target_geometry, ..
@@ -209,7 +209,7 @@ impl Animation {
         let previous_rect = *self.previous_geometry();
 
         ease(
-            EaseOutQuint, // The progress is already eased using a function
+            Linear, // The progress is already eased using a function ( whyd i add easeoutquint last time... it would just double ease :sob: )
             EaseRectangle(previous_rect),
             EaseRectangle(target_rect),
             self.eased_progress(),
@@ -685,7 +685,15 @@ impl FloatingLayout {
                     previous_geometry,
                 },
             );
-        }
+        } else {
+	    self.animations.insert(
+		mapped.clone(),
+		Animation::Open {
+		    start: Instant::now(),
+		    target_geometry: Rectangle::new( position, win_geo.size ),
+	},
+    );
+}
         self.space.map_element(mapped, position.as_logical(), false);
         self.space.refresh();
     }
