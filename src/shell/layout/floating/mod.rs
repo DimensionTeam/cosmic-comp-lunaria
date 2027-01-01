@@ -10,7 +10,7 @@ use cosmic_comp_config::AppearanceConfig;
 use cosmic_settings_config::shortcuts::action::ResizeDirection;
 use keyframe::{
     ease,
-    functions::{EaseInOutCubic, EaseOutCubic, Linear},
+    functions::{EaseInOutCubic, EaseOutCubic, EaseOutQuint, Linear},
 };
 use smallvec::SmallVec;
 use smithay::{
@@ -52,8 +52,8 @@ use crate::{
 mod grabs;
 pub use self::grabs::*;
 
-pub const ANIMATION_DURATION: Duration = Duration::from_millis(200);
-pub const MINIMIZE_ANIMATION_DURATION: Duration = Duration::from_millis(320);
+pub const ANIMATION_DURATION: Duration = Duration::from_millis(450);
+pub const MINIMIZE_ANIMATION_DURATION: Duration = Duration::from_millis(350);
 const SHAKE_ANIMATION_DURATION: Duration = Duration::from_millis(320);
 const SHAKE_AMPLITUDE: f32 = 10.0;
 
@@ -185,7 +185,7 @@ impl Animation {
         let previous_rect = *self.previous_geometry();
 
         ease(
-            Linear, // The progress is already eased using a function
+            EaseOutQuint, // The progress is already eased using a function
             EaseRectangle(previous_rect),
             EaseRectangle(target_rect),
             self.eased_progress(),
