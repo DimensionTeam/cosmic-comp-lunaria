@@ -71,6 +71,10 @@ pub struct FloatingLayout {
 
 #[derive(Debug)]
 enum Animation {
+    Open {
+        start: Instant,
+        target_geometry: Rectangle<i32, Local>
+    },
     Tiled {
         start: Instant,
         previous_geometry: Rectangle<i32, Local>,
@@ -94,6 +98,7 @@ enum Animation {
 impl Animation {
     fn start(&self) -> &Instant {
         match self {
+            Animation::Open { start, .. } => start,
             Animation::Tiled { start, .. } => start,
             Animation::Minimize { start, .. } => start,
             Animation::Unminimize { start, .. } => start,
@@ -103,6 +108,7 @@ impl Animation {
 
     fn duration(&self) -> Duration {
         match self {
+            Animation::Open { .. } => ANIMATION_DURATION,
             Animation::Tiled { .. } => ANIMATION_DURATION,
             Animation::Minimize { .. } | Animation::Unminimize { .. } => {
                 MINIMIZE_ANIMATION_DURATION
@@ -126,6 +132,11 @@ impl Animation {
 
     fn alpha(&self) -> f32 {
         match self {
+            // why did lunariawindow have to deploy such "unique" ways of a window anim- now ihave to add that too :sob:
+	    Animation::Open { start, .. } => {
+                 let time = ( start.elapsed().as_secs_f32() / 0.4 ).min(1.0);
+                 ease( EaseOutQuint, 0.0, 1.0, time )
+       	    }
             Animation::Tiled { .. } | Animation::Shake { .. } => 1.0,
             Animation::Minimize { .. } => super::minimize_alpha(self.eased_progress()),
             Animation::Unminimize { .. } => super::unminimize_alpha(self.eased_progress()),
@@ -144,6 +155,7 @@ impl Animation {
                 previous_geometry, ..
             } => previous_geometry,
             Animation::Shake { geometry, .. } => geometry,
+	    Animation::Open { target_geometry, .. } => target_geometry,
         }
     }
 
@@ -165,6 +177,18 @@ impl Animation {
                 let mut geometry = *geometry;
                 geometry.loc.x += offset;
                 return geometry;
+            }
+            Animation::Open { target_geometry, .. } => {
+		let scale: f32 = ease( EaseOutQuint, 0.94, 1.0, self.progress());
+		let mut rect = *target_geometry;
+		let dx = ( rect.size.w as f32 * ( 1.0 - scale ) / 2.0 ).round() as i32;
+		let dy = ( rect.size.h as f32 * ( 1.0 - scale ) / 2.0 ).round() as i32;
+
+		rect.loc.x += dx;
+		rect.loc.y += dy;
+		rect.size.w -= 2 * dx;
+		rect.size.h -= 2 * dy;
+		rect
             }
             Animation::Minimize {
                 target_geometry, ..
@@ -404,11 +428,10 @@ impl FloatingLayout {
         if animate {
             if let Some(existing_anim) = self.animations.get_mut(&mapped) {
                 match existing_anim {
-                    Animation::Unminimize {
-                        target_geometry, ..
-                    } => {
-                        *target_geometry = geometry;
-                    }
+		    Animation::Unminimize { target_geometry, .. }
+		    | Animation::Open { target_geometry, .. } => {
+		        *target_geometry = geometry;
+    		    }
                     Animation::Minimize { .. }
                     | Animation::Tiled { .. }
                     | Animation::Shake { .. } => {}
