@@ -10,7 +10,8 @@ use cosmic_comp_config::AppearanceConfig;
 use cosmic_settings_config::shortcuts::action::ResizeDirection;
 use keyframe::{
     ease,
-    functions::{EaseInOutCubic, EaseOutCubic, EaseOutQuint, Linear},
+    CanTween,
+    functions::{EaseInOutCubic, EaseOutCubic, EaseInCubic, EaseInOut, EaseOutQuint, EaseOutQuart, Linear},
 };
 use smallvec::SmallVec;
 use smithay::{
@@ -54,6 +55,7 @@ pub use self::grabs::*;
 
 pub const ANIMATION_DURATION: Duration = Duration::from_millis(450);
 pub const MINIMIZE_ANIMATION_DURATION: Duration = Duration::from_millis(350);
+pub const UNMINIMIZE_ANIMATION_DURATION: Duration = Duration::from_millis(500);
 const SHAKE_ANIMATION_DURATION: Duration = Duration::from_millis(320);
 const SHAKE_AMPLITUDE: f32 = 10.0;
 
@@ -67,6 +69,32 @@ pub struct FloatingLayout {
     dirty: AtomicBool,
     pub theme: cosmic::Theme,
     pub appearance: AppearanceConfig,
+}
+
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum AnimationEase {
+    Linear,
+    InOut,
+    InOutCubic,
+    OutCubic,
+    InCubic,
+    OutQuart,
+    OutQuint,
+}
+
+impl AnimationEase {
+    fn apply<V: CanTween>(&self, from: V, to: V, time: f32) -> V {
+        match self {
+            Self::Linear => ease(Linear, from, to, time),
+            Self::InOut => ease(EaseInOut, from, to, time),
+            Self::InOutCubic => ease(EaseInOutCubic, from, to, time),
+            Self::OutCubic => ease(EaseOutCubic, from, to, time),
+            Self::InCubic => ease(EaseInCubic, from, to, time),
+            Self::OutQuart => ease(EaseOutQuart, from, to, time),
+            Self::OutQuint => ease(EaseOutQuint, from, to, time),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -106,13 +134,22 @@ impl Animation {
         }
     }
 
+    fn easing(&self) -> AnimationEase {
+        match self {
+            Animation::Open { .. } => AnimationEase::OutQuint,
+            Animation::Tiled { .. } => AnimationEase::OutQuart,
+            Animation::Minimize { .. } => AnimationEase::InOut,
+            Animation::Unminimize { .. } => AnimationEase::OutCubic,
+            Animation::Shake { .. } => AnimationEase::OutCubic,
+        }
+    }
+
     fn duration(&self) -> Duration {
         match self {
             Animation::Open { .. } => ANIMATION_DURATION,
             Animation::Tiled { .. } => ANIMATION_DURATION,
-            Animation::Minimize { .. } | Animation::Unminimize { .. } => {
-                MINIMIZE_ANIMATION_DURATION
-            }
+            Animation::Minimize { .. } => MINIMIZE_ANIMATION_DURATION,
+            Animation::Unminimize { .. } => UNMINIMIZE_ANIMATION_DURATION,
             Animation::Shake { .. } => SHAKE_ANIMATION_DURATION,
         }
     }
@@ -127,7 +164,7 @@ impl Animation {
     }
 
     fn eased_progress(&self) -> f32 {
-        ease(EaseInOutCubic, 0.0, 1.0, self.progress())
+        self.easing().apply(0.0, 1.0, self.progress())
     }
 
     fn alpha(&self) -> f32 {
@@ -208,13 +245,17 @@ impl Animation {
         };
         let previous_rect = *self.previous_geometry();
 
-        ease(
+        /*ease(
             Linear, // The progress is already eased using a function ( whyd i add easeoutquint last time... it would just double ease :sob: )
             EaseRectangle(previous_rect),
             EaseRectangle(target_rect),
             self.eased_progress(),
         )
-        .unwrap()
+        .unwrap()*/
+
+        self.easing()
+            .apply(EaseRectangle(previous_rect), EaseRectangle(target_rect), self.eased_progress())
+            .unwrap()
     }
 }
 
