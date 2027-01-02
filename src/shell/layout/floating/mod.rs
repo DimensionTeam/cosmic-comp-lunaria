@@ -103,7 +103,6 @@ impl AnimationEase {
 enum Animation {
     Open {
         start: Instant,
-        target_geometry: Rectangle<i32, Local>
     },
     Tiled {
         start: Instant,
@@ -182,19 +181,20 @@ impl Animation {
         }
     }
 
-    fn previous_geometry(&self) -> &Rectangle<i32, Local> {
+    fn previous_geometry(&self) -> Option<&Rectangle<i32, Local>> {
+        // `None` means: use the current element geometry
         match self {
             Animation::Tiled {
                 previous_geometry, ..
-            } => previous_geometry,
+            } => Some(previous_geometry),
             Animation::Minimize {
                 previous_geometry, ..
-            } => previous_geometry,
+            } => Some(previous_geometry),
             Animation::Unminimize {
                 previous_geometry, ..
-            } => previous_geometry,
-            Animation::Shake { geometry, .. } => geometry,
-	    Animation::Open { target_geometry, .. } => target_geometry,
+            } => Some(previous_geometry),
+            Animation::Shake { geometry, .. } => Some(geometry),
+	    Animation::Open { .. } => None,
         }
     }
 
@@ -217,9 +217,9 @@ impl Animation {
                 geometry.loc.x += offset;
                 return geometry;
             }
-            Animation::Open { target_geometry, .. } => {
+            Animation::Open { .. } => {
                 let scale: f32 = ease( EaseOutQuint, 0.94, 1.0, self.progress());
-                let mut rect = *target_geometry;
+                let mut rect = current_geometry;
                 let dx = ( rect.size.w as f32 * ( 1.0 - scale ) / 2.0 ).round() as i32;
                 let dy = ( rect.size.h as f32 * ( 1.0 - scale ) / 2.0 ).round() as i32;
 
@@ -245,7 +245,7 @@ impl Animation {
                 }
             }
         };
-        let previous_rect = *self.previous_geometry();
+        let previous_rect = self.previous_geometry().copied().unwrap_or(current_geometry);
 
         /*ease(
             Linear, // The progress is already eased using a function ( whyd i add easeoutquint last time... it would just double ease :sob: )
@@ -504,11 +504,11 @@ impl FloatingLayout {
         if animate {
             if let Some(existing_anim) = self.animations.get_mut(&mapped) {
                 match existing_anim {
-		    Animation::Unminimize { target_geometry, .. }
-		    | Animation::Open { target_geometry, .. } => {
+		    Animation::Unminimize { target_geometry, .. } => {
 		        *target_geometry = geometry;
     		    }
-                    Animation::Minimize { .. }
+                    Animation::Open { .. }
+                    | Animation::Minimize { .. }
                     | Animation::Tiled { .. }
                     | Animation::Shake { .. } => {}
                 }
@@ -1566,12 +1566,11 @@ impl FloatingLayout {
 
     /// Play the opening animation. Only meant for newly created windows.
     pub fn animate_open(&mut self, mapped: &CosmicMapped) {
-        if let Some(target_geometry) = self.element_geometry(mapped) {
+        if self.element_geometry(mapped).is_some() {
             self.animations.insert(
                 mapped.clone(),
                 Animation::Open {
                     start: Instant::now(),
-                    target_geometry,
                 },
             );
             self.dirty.store(true, Ordering::SeqCst);
@@ -1659,8 +1658,12 @@ impl FloatingLayout {
             let (geometry, alpha) = self
                 .animations
                 .get(elem)
-                .map(|anim| (*anim.previous_geometry(), alpha * anim.alpha()))
-                .unwrap_or_else(|| (self.space.element_geometry(elem).unwrap().as_local(), alpha));
+                .map(|anim| (anim.previous_geometry().copied(), alpha * anim.alpha()))
+                .map(|(geo, alpha)| {
+                    let geo = geo.unwrap_or_else(|| self.element_geometry(elem).unwrap());
+                    (geo, alpha)
+                })
+                .unwrap_or_else(|| (self.element_geometry(elem).unwrap(), alpha));
 
             let render_location = geometry.loc - elem.geometry().loc.as_local();
             elem.push_popup_render_elements(
@@ -1739,12 +1742,17 @@ impl FloatingLayout {
             let (mut geometry, alpha) = self
                 .animations
                 .get(elem)
-                .map(|anim| (*anim.previous_geometry(), alpha * anim.alpha()))
-                .unwrap_or_else(|| (self.space.element_geometry(elem).unwrap().as_local(), alpha));
+                .map(|anim| (anim.previous_geometry().copied(), alpha * anim.alpha()))
+                .map(|(geo, alpha)| {
+                    let geo = geo.unwrap_or_else(|| self.element_geometry(elem).unwrap());
+                    (geo, alpha)
+                })
+                .unwrap_or_else(|| (self.element_geometry(elem).unwrap(), alpha));
             let render_location = geometry.loc - elem.geometry().loc.as_local();
 
             let maybe_map = if let Some(anim) = self.animations.get(elem) {
-                let original_geo = anim.previous_geometry();
+                // `geometry` is still the un-animated rect here
+                let original_geo = geometry;
                 geometry = anim.geometry(
                     output_geometry,
                     self.space
