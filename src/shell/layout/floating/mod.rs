@@ -18,14 +18,15 @@ use smithay::{
     backend::{
         drm::DrmNode,
         renderer::element::{
-            RenderElement,
+            Kind, RenderElement,
+            memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
             utils::{Relocate, RelocateRenderElement, RescaleRenderElement},
         },
     },
     desktop::{PopupKind, Space, WindowSurfaceType, layer_map_for_output, space::SpaceElement},
     input::Seat,
     output::Output,
-    utils::{IsAlive, Logical, Point, Rectangle, Scale, Size},
+    utils::{Buffer, IsAlive, Logical, Point, Rectangle, Scale, Size},
     wayland::seat::WaylandFocus,
 };
 
@@ -65,6 +66,7 @@ pub struct FloatingLayout {
     last_output_size: Size<i32, Local>,
     spawn_order: Vec<CosmicMapped>,
     animations: HashMap<CosmicMapped, Animation>,
+    closing: Vec<ClosingWindow>,
     hovered_stack: Option<(CosmicMapped, Rectangle<i32, Local>)>,
     dirty: AtomicBool,
     pub theme: cosmic::Theme,
@@ -170,7 +172,7 @@ impl Animation {
     fn alpha(&self) -> f32 {
         match self {
             // why did lunariawindow have to deploy such "unique" ways of a window anim- now ihave to add that too :sob:
-	    Animation::Open { start, .. } => {
+	        Animation::Open { start, .. } => {
                  let time = ( start.elapsed().as_secs_f32() / 0.4 ).min(1.0);
                  ease( EaseOutQuint, 0.0, 1.0, time )
        	    }
@@ -216,16 +218,16 @@ impl Animation {
                 return geometry;
             }
             Animation::Open { target_geometry, .. } => {
-		let scale: f32 = ease( EaseOutQuint, 0.94, 1.0, self.progress());
-		let mut rect = *target_geometry;
-		let dx = ( rect.size.w as f32 * ( 1.0 - scale ) / 2.0 ).round() as i32;
-		let dy = ( rect.size.h as f32 * ( 1.0 - scale ) / 2.0 ).round() as i32;
+                let scale: f32 = ease( EaseOutQuint, 0.94, 1.0, self.progress());
+                let mut rect = *target_geometry;
+                let dx = ( rect.size.w as f32 * ( 1.0 - scale ) / 2.0 ).round() as i32;
+                let dy = ( rect.size.h as f32 * ( 1.0 - scale ) / 2.0 ).round() as i32;
 
-		rect.loc.x += dx;
-		rect.loc.y += dy;
-		rect.size.w -= 2 * dx;
-		rect.size.h -= 2 * dy;
-		return rect;
+                rect.loc.x += dx;
+                rect.loc.y += dy;
+                rect.size.w -= 2 * dx;
+                rect.size.h -= 2 * dy;
+                return rect;
             }
             Animation::Minimize {
                 target_geometry, ..
@@ -256,6 +258,39 @@ impl Animation {
         self.easing()
             .apply(EaseRectangle(previous_rect), EaseRectangle(target_rect), self.eased_progress())
             .unwrap()
+    }
+}
+
+/// A window that no longer exists, drawn from a snapshot while it animates out.
+#[derive(Debug)]
+pub struct ClosingWindow {
+    pub buffer: MemoryRenderBuffer,
+    /// Size of the snapshot in buffer pixels
+    pub buffer_size: Size<i32, Buffer>,
+    pub geometry: Rectangle<i32, Local>,
+    pub start: Instant,
+}
+
+impl ClosingWindow {
+    fn progress(&self) -> f32 {
+        (self.start.elapsed().as_secs_f32() / ANIMATION_DURATION.as_secs_f32()).min(1.0)
+    }
+
+    fn alpha(&self) -> f32 {
+        ease(EaseOutQuint, 1.0, 0.0, self.progress())
+    }
+
+    fn current_geometry(&self) -> Rectangle<i32, Local> {
+        let scale: f32 = ease(EaseOutQuint, 1.0, 0.94, self.progress());
+        let mut rect = self.geometry;
+        let dx = (rect.size.w as f32 * (1.0 - scale) / 2.0).round() as i32;
+        let dy = (rect.size.h as f32 * (1.0 - scale) / 2.0).round() as i32;
+
+        rect.loc.x += dx;
+        rect.loc.y += dy;
+        rect.size.w -= 2 * dx;
+        rect.size.h -= 2 * dy;
+        rect
     }
 }
 
@@ -1532,10 +1567,24 @@ impl FloatingLayout {
     }
 
     pub fn animations_going(&self) -> bool {
-        self.dirty.swap(false, Ordering::SeqCst) || !self.animations.is_empty()
+        self.dirty.swap(false, Ordering::SeqCst)
+            || !self.animations.is_empty()
+            || !self.closing.is_empty()
+    }
+
+    pub fn add_closing(&mut self, window: ClosingWindow) {
+        self.closing.push(window);
+        self.dirty.store(true, Ordering::SeqCst);
     }
 
     pub fn update_animation_state(&mut self) {
+        let closing_before = self.closing.len();
+        self.closing
+            .retain(|window| window.start.elapsed() < ANIMATION_DURATION);
+        if self.closing.len() != closing_before {
+            self.dirty.store(true, Ordering::SeqCst);
+        }
+
         let was_empty = self.animations.is_empty();
         self.animations
             .retain(|_, anim| Instant::now().duration_since(*anim.start()) < anim.duration());
@@ -1595,7 +1644,9 @@ impl FloatingLayout {
         for elem in self
             .animations
             .iter()
-            .filter(|(_, anim)| matches!(anim, Animation::Minimize { .. }))
+            .filter(|(_, anim)| {
+                matches!(anim, Animation::Minimize { .. })
+            })
             .map(|(elem, _)| elem)
             .chain(self.space.elements().rev())
         {
@@ -1645,10 +1696,37 @@ impl FloatingLayout {
         let output_scale = output.current_scale().fractional_scale();
         let mut lower_elements = SmallVec::<[_; 4]>::new_const();
 
+        // closing windows are drawn on top of the remaining ones
+        for window in self.closing.iter().rev() {
+            let geometry = window.current_geometry();
+            let src = Rectangle::from_size(
+                (window.buffer_size.w as f64, window.buffer_size.h as f64).into(),
+            );
+            match MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                geometry
+                    .loc
+                    .as_logical()
+                    .to_f64()
+                    .to_physical(output_scale),
+                &window.buffer,
+                Some(alpha * window.alpha()),
+                Some(src),
+                Some(geometry.size.as_logical()),
+                Kind::Unspecified,
+            ) {
+                Ok(element) => push(CosmicMappedRenderElement::Closing(element)),
+                Err(_) => tracing::warn!("Failed to import closing window snapshot"),
+            }
+        }
+
         for elem in self
             .animations
             .iter()
-            .filter(|(_, anim)| matches!(anim, Animation::Minimize { .. }))
+            //.filter(|(_, anim)| matches!(anim, Animation::Minimize { .. }))
+            .filter(|(_, anim)| {
+                matches!(anim, Animation::Minimize { .. })
+            })
             .map(|(elem, _)| elem)
             .chain(self.space.elements().rev())
         {

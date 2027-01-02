@@ -3265,6 +3265,45 @@ impl Shell {
         wants_focus.then(|| pending.surface.into())
     }
 
+    /// The floating layer holding the window that closes along with `surface`, if any.
+    ///
+    /// Closing a single tab of a stack keeps the window around, so that doesn't count.
+    pub fn floating_layer_closing_with<S>(
+        &mut self,
+        surface: &S,
+    ) -> Option<(&mut FloatingLayout, CosmicMapped)>
+    where
+        CosmicSurface: PartialEq<S>,
+    {
+        fn closes(mapped: &CosmicMapped) -> bool {
+            mapped.stack_ref().is_none_or(|stack| stack.len() == 1)
+        }
+
+        for set in self.workspaces.sets.values_mut() {
+            let sticky = set
+                .sticky_layer
+                .mapped()
+                .find(|m| m.windows().any(|(s, _)| &s == surface))
+                .cloned();
+            if let Some(mapped) = sticky {
+                return closes(&mapped).then_some((&mut set.sticky_layer, mapped));
+            }
+
+            for workspace in set.workspaces.iter_mut() {
+                let floating = workspace
+                    .floating_layer
+                    .mapped()
+                    .find(|m| m.windows().any(|(s, _)| &s == surface))
+                    .cloned();
+                if let Some(mapped) = floating {
+                    return closes(&mapped).then_some((&mut workspace.floating_layer, mapped));
+                }
+            }
+        }
+
+        None
+    }
+
     pub fn unmap_surface<S>(
         &mut self,
         surface: &S,

@@ -10,4 +10,5 @@ pub mod prelude;
 pub mod quirks;
 pub mod rlimit;
 pub mod screenshot;
+pub mod close_animation;
 pub mod tween;

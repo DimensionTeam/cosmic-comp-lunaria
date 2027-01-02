@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::utils::close_animation::start_close_animation;
 use crate::{
     shell::{
         CosmicSurface, ModalBehavior, PendingWindow,
@@ -376,6 +377,9 @@ impl XdgShellHandler for State {
                 xdg_popup.send_popup_done();
             }
         }
+
+        // has to happen while the surface still has its contents
+        start_close_animation(self, surface.wl_surface());
 
         let (output, clients) = {
             let mut shell = self.common.shell.write();
