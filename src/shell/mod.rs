@@ -3200,6 +3200,13 @@ impl Shell {
             self.minimize_request(&window, ModalBehavior::Ignore);
         }
 
+        // after sticky/maximize, which may have moved the window to another layer or size
+        if !should_be_minimized
+            && let Some((layer, mapped)) = self.floating_layer_with_only(&mapped.active_window())
+        {
+            layer.animate_open(&mapped);
+        }
+
         let new_target = if should_be_minimized {
             None
         } else if (workspace_output == seat.active_output() && active_handle == workspace_handle)
@@ -3265,17 +3272,17 @@ impl Shell {
         wants_focus.then(|| pending.surface.into())
     }
 
-    /// The floating layer holding the window that closes along with `surface`, if any.
+    /// The floating layer holding the window whose only surface is `surface`, if any.
     ///
-    /// Closing a single tab of a stack keeps the window around, so that doesn't count.
-    pub fn floating_layer_closing_with<S>(
+    /// Stacks with multiple tabs don't count, as they outlive a single surface.
+    pub fn floating_layer_with_only<S>(
         &mut self,
         surface: &S,
     ) -> Option<(&mut FloatingLayout, CosmicMapped)>
     where
         CosmicSurface: PartialEq<S>,
     {
-        fn closes(mapped: &CosmicMapped) -> bool {
+        fn is_single(mapped: &CosmicMapped) -> bool {
             mapped.stack_ref().is_none_or(|stack| stack.len() == 1)
         }
 
@@ -3286,7 +3293,7 @@ impl Shell {
                 .find(|m| m.windows().any(|(s, _)| &s == surface))
                 .cloned();
             if let Some(mapped) = sticky {
-                return closes(&mapped).then_some((&mut set.sticky_layer, mapped));
+                return is_single(&mapped).then_some((&mut set.sticky_layer, mapped));
             }
 
             for workspace in set.workspaces.iter_mut() {
@@ -3296,7 +3303,7 @@ impl Shell {
                     .find(|m| m.windows().any(|(s, _)| &s == surface))
                     .cloned();
                 if let Some(mapped) = floating {
-                    return closes(&mapped).then_some((&mut workspace.floating_layer, mapped));
+                    return is_single(&mapped).then_some((&mut workspace.floating_layer, mapped));
                 }
             }
         }

@@ -35,7 +35,7 @@ where
     let target = {
         let mut shell = state.common.shell.write();
         shell
-            .floating_layer_closing_with(surface)
+            .floating_layer_with_only(surface)
             .and_then(|(layer, mapped)| {
                 let geometry = layer.element_geometry(&mapped)?;
                 let scale = layer.space.outputs().next()?.current_scale();
@@ -76,7 +76,7 @@ where
     match snapshot {
         Ok(Some((buffer, buffer_size))) => {
             let mut shell = state.common.shell.write();
-            if let Some((layer, _)) = shell.floating_layer_closing_with(surface) {
+            if let Some((layer, _)) = shell.floating_layer_with_only(surface) {
                 layer.add_closing(ClosingWindow {
                     buffer,
                     buffer_size,

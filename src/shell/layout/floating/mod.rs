@@ -761,15 +761,7 @@ impl FloatingLayout {
                     previous_geometry,
                 },
             );
-        } else {
-	    self.animations.insert(
-		mapped.clone(),
-		Animation::Open {
-		    start: Instant::now(),
-		    target_geometry: Rectangle::new( position, win_geo.size ),
-	},
-    );
-}
+        }
         self.space.map_element(mapped, position.as_logical(), false);
         self.space.refresh();
     }
@@ -1570,6 +1562,20 @@ impl FloatingLayout {
         self.dirty.swap(false, Ordering::SeqCst)
             || !self.animations.is_empty()
             || !self.closing.is_empty()
+    }
+
+    /// Play the opening animation. Only meant for newly created windows.
+    pub fn animate_open(&mut self, mapped: &CosmicMapped) {
+        if let Some(target_geometry) = self.element_geometry(mapped) {
+            self.animations.insert(
+                mapped.clone(),
+                Animation::Open {
+                    start: Instant::now(),
+                    target_geometry,
+                },
+            );
+            self.dirty.store(true, Ordering::SeqCst);
+        }
     }
 
     pub fn add_closing(&mut self, window: ClosingWindow) {
